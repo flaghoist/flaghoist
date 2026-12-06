@@ -38,7 +38,7 @@
     "playwright": "^1.64.1",
     "prettier": "^3.9.10",
     "publint": "^0.3.25",
-    "sharp": "^0.35.5",
+    "sharp": "^0.35.6",
     "tsup": "^8.3.5",
     "turbo": "^2.11.10",
     "typescript": "^5.7.3",

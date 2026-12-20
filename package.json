@@ -29,18 +29,18 @@
     "release": "turbo run build && changeset publish"
   },
   "devDependencies": {
-    "@arethetypeswrong/cli": "^0.18.5",
-    "@changesets/cli": "^3.0.3",
+    "@arethetypeswrong/cli": "^0.18.6",
+    "@changesets/cli": "^3.2.0",
     "@flaghoist/adapter-memory": "workspace:*",
     "@flaghoist/core": "workspace:*",
     "@flaghoist/server": "workspace:*",
-    "@types/node": "^26.6.5",
-    "playwright": "^1.64.1",
-    "prettier": "^3.9.10",
+    "@types/node": "^26.6.12",
+    "playwright": "^1.66.0",
+    "prettier": "^3.10.3",
     "publint": "^0.3.25",
     "sharp": "^0.35.5",
     "tsup": "^8.3.5",
-    "turbo": "^2.11.10",
+    "turbo": "^2.11.17",
     "typescript": "^5.7.3",
     "vitest": "^4.1.11"
   }

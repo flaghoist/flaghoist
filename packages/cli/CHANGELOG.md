@@ -1,5 +1,13 @@
 # flaghoist
 
+## 0.5.4
+
+### Patch Changes
+
+- e40b59f: No code changes. This is the first release set up for npm trusted publishing.
+- Updated dependencies [e40b59f]
+  - @flaghoist/admin-client@0.3.2
+
 ## 0.5.3
 
 ### Patch Changes

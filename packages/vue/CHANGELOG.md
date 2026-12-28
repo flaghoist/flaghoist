@@ -1,5 +1,13 @@
 # @flaghoist/vue
 
+## 0.1.5
+
+### Patch Changes
+
+- e40b59f: No code changes. This is the first release set up for npm trusted publishing.
+- Updated dependencies [e40b59f]
+  - @flaghoist/provider-web@0.2.2
+
 ## 0.1.4
 
 ### Patch Changes

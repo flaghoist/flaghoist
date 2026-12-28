@@ -27,11 +27,15 @@ jobs:
           node-version: 22
           check-latest: true
           cache: pnpm
-          registry-url: https://registry.npmjs.org
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Publishing uses npm trusted publishing, so there is no npm token. For each package, pnpm
+      # (which `changeset publish` calls) swaps this job's OIDC token (`id-token: write` above) for a
+      # short-lived npm token, and npm records provenance. Each package needs a trusted publisher on
+      # npmjs.com: repository flaghoist/flaghoist, workflow release.yml, with `npm publish` allowed.
+      # A brand new package needs its first version published by hand before one can be added.
       - name: Create release PR or publish
         uses: changesets/action@v2
         with:
@@ -40,14 +44,3 @@ jobs:
           version-script: pnpm version-packages
           publish-script: pnpm release
           github-token: ${{ secrets.GITHUB_TOKEN }}
-        env:
-          # Publishing uses npm trusted publishing: for each package, pnpm (which `changeset publish`
-          # calls) swaps this job's OIDC token (`id-token: write` above) for a short-lived npm token,
-          # and npm records provenance. Each package needs a trusted publisher on npmjs.com:
-          # repository flaghoist/flaghoist, workflow release.yml, with `npm publish` allowed.
-          #
-          # NODE_AUTH_TOKEN is only the fallback for a package without one: pnpm logs "Skipped OIDC"
-          # and uses the token. Remove it, and the NPM_TOKEN secret, once a release has published
-          # every package without that warning. setup-node's registry-url writes an .npmrc holding
-          # _authToken=${NODE_AUTH_TOKEN}, which is why the secret has to arrive under that name.
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

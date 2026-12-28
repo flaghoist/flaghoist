@@ -1,5 +1,12 @@
 # @flaghoist/mcp
 
+## 0.2.3
+
+### Patch Changes
+
+- 7c0618d: Require zod 4.6.6 or newer. Earlier zod releases can exhaust memory while validating oversized
+  input.
+
 ## 0.2.2
 
 ### Patch Changes

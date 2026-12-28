@@ -143,8 +143,8 @@ async function submit() {
         <p class="sub">
           <template v-if="isReset">Set a new password for</template>
           <template v-else
-            >You are invited to join as <strong>{{ info.role }}</strong
-            >. Set a password for</template
+            >You are invited to join as <strong>{{ info.role }}</strong>. Set a password
+            for</template
           >
           <strong class="email">{{ info.email }}</strong>
         </p>

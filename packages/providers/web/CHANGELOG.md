@@ -1,5 +1,11 @@
 # @flaghoist/provider-web
 
+## 0.2.2
+
+### Patch Changes
+
+- e40b59f: No code changes. This is the first release set up for npm trusted publishing.
+
 ## 0.2.1
 
 ### Patch Changes

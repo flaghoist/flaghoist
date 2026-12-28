@@ -1,6 +1,10 @@
 import {
   assertRecordAddress,
+  auditCategory,
   parseFlag,
+  type AuditEntry,
+  type AuditListOptions,
+  type AuditPage,
   type FeatureFlag,
   type RecordEntry,
   type StorageAdapter,
@@ -35,6 +39,9 @@ export interface SqliteAdapterOptions {
 
   /** Record-store table name. Must be a plain SQL identifier. Default: `"flaghoist_records"`. */
   recordTable?: string
+
+  /** Audit-history table name. Must be a plain SQL identifier. Default: `"flaghoist_audit"`. */
+  auditTable?: string
 }
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -63,16 +70,23 @@ export function sqliteRecordSchema(table = 'flaghoist_records'): string {
   return `CREATE TABLE IF NOT EXISTS ${assertIdentifier(table)} (collection TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (collection, id))`
 }
 
-/** Create the flags, webhooks and record-store tables if they do not already exist. */
+/** SQL that creates the audit-history table. `seq` keeps entries in the order they were written. */
+export function sqliteAuditSchema(table = 'flaghoist_audit'): string {
+  return `CREATE TABLE IF NOT EXISTS ${assertIdentifier(table)} (seq INTEGER PRIMARY KEY AUTOINCREMENT, category TEXT NOT NULL, flag_key TEXT, action TEXT NOT NULL, environment TEXT, value TEXT NOT NULL)`
+}
+
+/** Create the flags, webhooks, record-store and audit tables if they do not already exist. */
 export function initSqlite(
   db: SqliteDatabase,
   table = 'flaghoist_flags',
   webhookTable = 'flaghoist_webhooks',
   recordTable = 'flaghoist_records',
+  auditTable = 'flaghoist_audit',
 ): void {
   db.exec(sqliteSchema(table))
   db.exec(sqliteWebhookSchema(webhookTable))
   db.exec(sqliteRecordSchema(recordTable))
+  db.exec(sqliteAuditSchema(auditTable))
 }
 
 function toFlag(raw: unknown): FeatureFlag | null {
@@ -134,6 +148,7 @@ export function sqliteAdapter(
   const table = assertIdentifier(options.table ?? 'flaghoist_flags')
   const whTable = assertIdentifier(options.webhookTable ?? 'flaghoist_webhooks')
   const recTable = assertIdentifier(options.recordTable ?? 'flaghoist_records')
+  const auditTable = assertIdentifier(options.auditTable ?? 'flaghoist_audit')
   const stmtGet = db.prepare(`SELECT value FROM ${table} WHERE key = ?`)
   const stmtPut = db.prepare(`INSERT OR REPLACE INTO ${table} (key, value) VALUES (?, ?)`)
   const stmtDelete = db.prepare(`DELETE FROM ${table} WHERE key = ?`)
@@ -151,6 +166,11 @@ export function sqliteAdapter(
   )
   const recDelete = lazyStatement(db, `DELETE FROM ${recTable} WHERE collection = ? AND id = ?`)
   const recList = lazyStatement(db, `SELECT id, value FROM ${recTable} WHERE collection = ?`)
+
+  const auditPut = lazyStatement(
+    db,
+    `INSERT INTO ${auditTable} (category, flag_key, action, environment, value) VALUES (?, ?, ?, ?, ?)`,
+  )
 
   return {
     async get(key) {
@@ -171,6 +191,39 @@ export function sqliteAdapter(
         if (flag) flags.push(flag)
       }
       return flags
+    },
+
+    async appendAudit(entry: AuditEntry) {
+      auditPut().run(
+        auditCategory(entry.action),
+        entry.flagKey ?? null,
+        entry.action,
+        entry.environment ?? null,
+        JSON.stringify(entry),
+      )
+    },
+    async listAudit(o: AuditListOptions = {}): Promise<AuditPage> {
+      const where: string[] = []
+      const params: unknown[] = []
+      const filter = (column: string, value: string | undefined) => {
+        if (value === undefined) return
+        where.push(`${column} = ?`)
+        params.push(value)
+      }
+      filter('category', o.category)
+      filter('flag_key', o.flagKey || undefined)
+      filter('action', o.action)
+      filter('environment', o.environment)
+      const clause = where.length ? ` WHERE ${where.join(' AND ')}` : ''
+      // Filters vary per call, so these are built here rather than prepared once.
+      const count = lazyStatement(db, `SELECT COUNT(*) AS total FROM ${auditTable}${clause}`)
+      const page = lazyStatement(
+        db,
+        `SELECT value FROM ${auditTable}${clause} ORDER BY seq DESC LIMIT ? OFFSET ?`,
+      )
+      const { total } = count().get(...params) as { total: number }
+      const rows = page().all(...params, o.limit ?? 50, o.offset ?? 0) as { value: string }[]
+      return { entries: rows.map((row) => JSON.parse(row.value) as AuditEntry), total }
     },
 
     async putWebhook(id, webhook) {

@@ -1,4 +1,9 @@
-import { createFlag, type StorageAdapter, type WebhookEndpoint } from '@flaghoist/core'
+import {
+  createFlag,
+  type AuditEntry,
+  type StorageAdapter,
+  type WebhookEndpoint,
+} from '@flaghoist/core'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 /**
@@ -296,6 +301,110 @@ export function testRecordStorage(
       await expect(adapter.getRecord('users:evil', 'x')).rejects.toThrow(/collection/)
       await expect(adapter.putRecord('users', '', {})).rejects.toThrow(/record id/)
       await expect(adapter.putRecord('users', 'a\nb', {})).rejects.toThrow(/record id/)
+    })
+  })
+}
+
+/**
+ * Conformance suite for the optional audit-history methods (`appendAudit`/`listAudit`). Opt-in like
+ * `testWebhookStorage`: call it only from an adapter that persists audit history. Entries are
+ * appended oldest first and must be listed newest first.
+ */
+export function testAuditStorage(
+  name: string,
+  factory: () => StorageAdapter | Promise<StorageAdapter>,
+): void {
+  describe(`StorageAdapter audit history: ${name}`, () => {
+    type AuditAdapter = StorageAdapter & Required<Pick<StorageAdapter, 'appendAudit' | 'listAudit'>>
+    let adapter: AuditAdapter
+
+    beforeEach(async () => {
+      const a = await factory()
+      if (!a.appendAudit || !a.listAudit) {
+        throw new Error(`${name} does not implement audit history`)
+      }
+      adapter = a as AuditAdapter
+    })
+
+    const entry = (n: number, extra: Partial<AuditEntry> = {}): AuditEntry => ({
+      id: `e${n}`,
+      timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString(),
+      action: 'update',
+      flagKey: 'checkout',
+      actor: 'ada@example.com',
+      ...extra,
+    })
+    const signIn = (n: number): AuditEntry => ({
+      id: `s${n}`,
+      timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString(),
+      action: 'webhook.created',
+      target: { type: 'webhook', id: 'wh1' },
+      actor: 'ada@example.com',
+    })
+    const append = async (...entries: AuditEntry[]) => {
+      for (const e of entries) await adapter.appendAudit(e)
+    }
+    const ids = async (options?: Parameters<AuditAdapter['listAudit']>[0]) =>
+      (await adapter.listAudit(options)).entries.map((e) => e.id)
+
+    it('returns an empty page when nothing is stored', async () => {
+      expect(await adapter.listAudit()).toEqual({ entries: [], total: 0 })
+    })
+
+    it('round-trips a full entry', async () => {
+      const full = entry(1, {
+        previous: { enabled: false, rollout: { percentage: 0 } } as AuditEntry['previous'],
+        current: { enabled: true, rollout: { percentage: 50 } } as AuditEntry['current'],
+        changeDescription: 'half rollout',
+        environment: 'staging',
+      })
+      await append(full)
+      expect((await adapter.listAudit()).entries).toEqual([full])
+    })
+
+    it('lists newest first', async () => {
+      await append(entry(1), signIn(2), entry(3))
+      expect(await ids()).toEqual(['e3', 's2', 'e1'])
+    })
+
+    it('separates flag changes from security events', async () => {
+      await append(entry(1), signIn(2), entry(3))
+      expect(await ids({ category: 'flags' })).toEqual(['e3', 'e1'])
+      expect(await ids({ category: 'security' })).toEqual(['s2'])
+    })
+
+    it('filters by flag key, action and environment', async () => {
+      await append(
+        entry(1, { environment: 'production' }),
+        entry(2, { flagKey: 'search', environment: 'production' }),
+        entry(3, { action: 'delete', environment: 'staging' }),
+      )
+      expect(await ids({ flagKey: 'search' })).toEqual(['e2'])
+      expect(await ids({ action: 'delete' })).toEqual(['e3'])
+      expect(await ids({ environment: 'production' })).toEqual(['e2', 'e1'])
+      expect(await ids({ environment: 'production', flagKey: 'checkout' })).toEqual(['e1'])
+    })
+
+    it('pages with limit and offset, counting every match in total', async () => {
+      await append(entry(1), entry(2), entry(3), entry(4), signIn(5))
+      const page = await adapter.listAudit({ category: 'flags', limit: 2, offset: 1 })
+      expect(page.entries.map((e) => e.id)).toEqual(['e3', 'e2'])
+      expect(page.total).toBe(4)
+    })
+
+    it('returns 50 entries by default', async () => {
+      for (let n = 0; n < 55; n++) await adapter.appendAudit(entry(n))
+      const page = await adapter.listAudit()
+      expect(page.entries).toHaveLength(50)
+      expect(page.total).toBe(55)
+    })
+
+    it('never mixes audit entries into flags, webhooks or records', async () => {
+      await adapter.put('real', createFlag({ key: 'real', enabled: true }))
+      await append(entry(1), signIn(2))
+      expect((await adapter.list()).map((f) => f.key)).toEqual(['real'])
+      if (adapter.listWebhooks) expect(await adapter.listWebhooks()).toEqual([])
+      if (adapter.listRecords) expect(await adapter.listRecords('users')).toEqual([])
     })
   })
 }

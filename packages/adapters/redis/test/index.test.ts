@@ -1,4 +1,5 @@
 import {
+  testAuditStorage,
   testRecordStorage,
   testStorageAdapter,
   testWebhookStorage,
@@ -10,6 +11,18 @@ import { redisAdapter, type RedisClientLike } from '../src/index'
 /** An in-memory stand-in for a Redis hash client (ioredis-style lowercase commands). */
 class FakeRedis implements RedisClientLike {
   private hashes = new Map<string, Map<string, string>>()
+
+  private lists = new Map<string, string[]>()
+
+  async lpush(key: string, value: string): Promise<number> {
+    const list = [value, ...(this.lists.get(key) ?? [])]
+    this.lists.set(key, list)
+    return list.length
+  }
+  async lrange(key: string, start: number, stop: number): Promise<string[]> {
+    const list = this.lists.get(key) ?? []
+    return list.slice(start, stop === -1 ? undefined : stop + 1)
+  }
 
   private hash(key: string): Map<string, string> {
     let h = this.hashes.get(key)
@@ -48,6 +61,7 @@ class FakeUpstash extends FakeRedis {
 }
 
 testStorageAdapter('redis', () => redisAdapter(new FakeRedis()))
+testAuditStorage('redis', () => redisAdapter(new FakeRedis()))
 testWebhookStorage('redis', () => redisAdapter(new FakeRedis()))
 testRecordStorage('redis', () => redisAdapter(new FakeRedis()))
 testRecordStorage('redis (Upstash-style client)', () => redisAdapter(new FakeUpstash()))
@@ -102,5 +116,18 @@ describe('redisAdapter — specifics', () => {
 
     await redisAdapter(client, { recordHashPrefix: 'app:rec:' }).putRecord!('users', 'u2', {})
     expect(await client.hget('app:rec:users', 'u2')).toBeTypeOf('string')
+  })
+})
+
+describe('redisAdapter audit history', () => {
+  it('is left to the server when the client has no list commands', () => {
+    const hashOnly: RedisClientLike = {
+      hget: async () => null,
+      hset: async () => 1,
+      hdel: async () => 0,
+      hgetall: async () => ({}),
+    }
+    expect(redisAdapter(hashOnly).appendAudit).toBeUndefined()
+    expect(redisAdapter(hashOnly).listAudit).toBeUndefined()
   })
 })

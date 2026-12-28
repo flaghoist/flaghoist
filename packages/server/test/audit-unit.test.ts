@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createAuditLog } from '../src/audit'
 
 describe('createAuditLog', () => {
@@ -95,5 +95,24 @@ describe('createAuditLog', () => {
     expect(stored).toHaveLength(1)
     const { total } = await log.list()
     expect(total).toBe(1)
+  })
+
+  it('logs the entry instead of failing when the adapter cannot save it', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const log = createAuditLog({
+      get: async () => null,
+      put: async () => {},
+      delete: async () => {},
+      list: async () => [],
+      appendAudit: async () => {
+        throw new Error('no such table: flaghoist_audit')
+      },
+      listAudit: async () => ({ entries: [], total: 0 }),
+    })
+    await expect(
+      log.record({ action: 'create', flagKey: 'x', actor: 'me' }),
+    ).resolves.toBeUndefined()
+    expect(error.mock.calls[0]?.[2]).toContain('"flagKey":"x"')
+    error.mockRestore()
   })
 })

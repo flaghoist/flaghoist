@@ -1,6 +1,10 @@
 import {
   assertRecordAddress,
+  auditCategory,
   parseFlag,
+  type AuditEntry,
+  type AuditListOptions,
+  type AuditPage,
   type FeatureFlag,
   type RecordEntry,
   type StorageAdapter,
@@ -42,6 +46,9 @@ export interface CloudflareKVOptions {
 
   /** Key prefix for record-store entries, stored as `<prefix><collection>:<id>`. Default: `"record:"`. */
   recordPrefix?: string
+
+  /** Key prefix for audit-history entries. Default: `"audit:"`. */
+  auditPrefix?: string
 }
 
 /**
@@ -49,13 +56,14 @@ export interface CloudflareKVOptions {
  * alongside key names at no extra cost, so an unprefixed flag listing can skip these keys without
  * paying a read for each one.
  */
-type EntryKind = 'webhook' | 'record'
+type EntryKind = 'webhook' | 'record' | 'audit'
 const markAs = (kind: EntryKind) => ({ metadata: { flaghoist: kind } })
 const isMarkedNonFlag = (metadata: unknown): boolean =>
   typeof metadata === 'object' &&
   metadata !== null &&
   ((metadata as { flaghoist?: unknown }).flaghoist === 'webhook' ||
-    (metadata as { flaghoist?: unknown }).flaghoist === 'record')
+    (metadata as { flaghoist?: unknown }).flaghoist === 'record' ||
+    (metadata as { flaghoist?: unknown }).flaghoist === 'audit')
 
 function safeParse(raw: string | null): FeatureFlag | null {
   if (raw == null) return null
@@ -90,6 +98,47 @@ function unwrapRecord(raw: string | null): unknown | null {
   }
 }
 
+const matches = (e: AuditEntry, o: AuditListOptions): boolean =>
+  (!o.category || auditCategory(e.action) === o.category) &&
+  (!o.flagKey || e.flagKey === o.flagKey) &&
+  (!o.action || e.action === o.action) &&
+  (o.environment === undefined || e.environment === o.environment)
+
+/**
+ * KV lists keys in ascending order, so audit keys count down from this: newer entries sort first.
+ * 8.64e15 is the largest time a Date can hold.
+ */
+const auditKeySuffix = (entry: AuditEntry): string =>
+  `${String(8.64e15 - Date.parse(entry.timestamp)).padStart(16, '0')}-${entry.id}`
+
+/** KV caps a key's metadata at 1024 bytes. */
+const MAX_METADATA_BYTES = 1024
+
+/**
+ * The fields `listAudit` filters on travel in key metadata, so only the entries on the requested
+ * page are read. An entry too large for that is read and filtered from its value instead.
+ */
+function auditMetadata(entry: AuditEntry) {
+  const summary = {
+    flaghoist: 'audit',
+    action: entry.action,
+    flagKey: entry.flagKey,
+    environment: entry.environment,
+  }
+  const fits = new TextEncoder().encode(JSON.stringify(summary)).length <= MAX_METADATA_BYTES
+  return { metadata: fits ? summary : { flaghoist: 'audit' } }
+}
+
+function parseAuditEntry(raw: string | null): AuditEntry | null {
+  if (raw == null) return null
+  try {
+    const parsed = JSON.parse(raw) as AuditEntry | null
+    return typeof parsed?.action === 'string' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
 /** Every key under `prefix`, following the cursor to the end. */
 async function listAll(
   kv: KVNamespaceLike,
@@ -118,6 +167,7 @@ export function cloudflareKV(
   const prefix = options.prefix ?? ''
   const whPrefix = options.webhookPrefix ?? 'webhook:'
   const recPrefix = options.recordPrefix ?? 'record:'
+  const auditPrefix = options.auditPrefix ?? 'audit:'
   const recordKey = (collection: string, id: string) => `${recPrefix}${collection}:${id}`
 
   return {
@@ -139,6 +189,22 @@ export function cloudflareKV(
         if (flag) flags.push(flag)
       }
       return flags
+    },
+
+    async appendAudit(entry: AuditEntry) {
+      await kv.put(auditPrefix + auditKeySuffix(entry), JSON.stringify(entry), auditMetadata(entry))
+    },
+    async listAudit(o: AuditListOptions = {}): Promise<AuditPage> {
+      const read = async (name: string) => parseAuditEntry(await kv.get(name, { type: 'text' }))
+      const matched: string[] = []
+      for (const key of await listAll(kv, auditPrefix)) {
+        const summary = key.metadata as Partial<AuditEntry> | undefined
+        const entry = summary?.action ? (summary as AuditEntry) : await read(key.name)
+        if (entry && matches(entry, o)) matched.push(key.name)
+      }
+      const offset = o.offset ?? 0
+      const page = await Promise.all(matched.slice(offset, offset + (o.limit ?? 50)).map(read))
+      return { entries: page.filter((e) => e !== null), total: matched.length }
     },
 
     async putWebhook(id, webhook) {

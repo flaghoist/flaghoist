@@ -275,10 +275,9 @@ Three more groups of methods are optional on `StorageAdapter`:
   named collections, addressed by id
 
 Skip audit or webhooks and that data falls back to an in-memory store instead: lost on restart,
-fine for local development, not for production. All five shipped adapters implement webhooks and
-records; see their source for the shape. Only the memory adapter implements audit history, so with
-Cloudflare KV, Redis, Postgres or SQLite it is lost on restart. Collection names must pass
-`isValidCollectionName` and ids `isValidRecordId`, both exported from `@flaghoist/core`.
+fine for local development, not for production. All five shipped adapters implement all three
+groups; see their source for the shape. Collection names must pass `isValidCollectionName` and ids
+`isValidRecordId`, both exported from `@flaghoist/core`.
 
 Where each shipped adapter keeps records:
 
@@ -290,11 +289,36 @@ Where each shipped adapter keeps records:
 | SQLite        | table `flaghoist_records`, made by `initSqlite`           | `recordTable`      |
 | Memory        | in process, lost on restart                               |                    |
 
+Where each shipped adapter keeps audit history:
+
+| Adapter       | Location                                        | Option        |
+| ------------- | ----------------------------------------------- | ------------- |
+| Cloudflare KV | keys `audit:<reversed time>-<id>`               | `auditPrefix` |
+| Redis         | list `flaghoist:audit`                          | `auditKey`    |
+| Postgres      | table `flaghoist_audit`, made by `initPostgres` | `auditTable`  |
+| SQLite        | table `flaghoist_audit`, made by `initSqlite`   | `auditTable`  |
+| Memory        | in process, lost on restart                     |               |
+
+Persisted history is not trimmed, so it grows with use. A few things to know:
+
+- **Upgrading Postgres or SQLite:** run `initPostgres` or `initSqlite` again so the new table is
+  created. Until then, changes still succeed, and each unsaved audit entry is written to the server
+  log.
+- **Cloudflare KV:** each entry is one KV write, and a new entry can take a short while to appear.
+  Without a `prefix`, listing flags also has to page past the audit keys.
+- **Redis:** reading history loads the whole list. Audit history needs `lpush` and `lrange` on the
+  client, which `ioredis` and Upstash both have.
+
 Each optional group has its own opt-in conformance suite. Run the ones for the groups you
 implement:
 
 ```ts
-import { testRecordStorage, testWebhookStorage } from '@flaghoist/adapter-conformance'
+import {
+  testAuditStorage,
+  testRecordStorage,
+  testWebhookStorage,
+} from '@flaghoist/adapter-conformance'
+testAuditStorage('my-db', () => myAdapter(freshClient()))
 testWebhookStorage('my-db', () => myAdapter(freshClient()))
 testRecordStorage('my-db', () => myAdapter(freshClient()))
 ```

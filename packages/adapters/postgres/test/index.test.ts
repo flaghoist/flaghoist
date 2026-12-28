@@ -1,4 +1,5 @@
 import {
+  testAuditStorage,
   testRecordStorage,
   testStorageAdapter,
   testWebhookStorage,
@@ -17,6 +18,7 @@ async function freshAdapter(): Promise<ReturnType<typeof postgresAdapter>> {
 }
 
 testStorageAdapter('postgres', () => freshAdapter())
+testAuditStorage('postgres', () => freshAdapter())
 testWebhookStorage('postgres', () => freshAdapter())
 testRecordStorage('postgres', () => freshAdapter())
 

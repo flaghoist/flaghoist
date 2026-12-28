@@ -29,11 +29,14 @@ export function createAuditLog(storage?: StorageAdapter | null): AuditLog {
   if (storage?.appendAudit && storage?.listAudit) {
     return {
       async record(entry) {
-        await storage.appendAudit!({
-          ...entry,
-          id: generateId(),
-          timestamp: new Date().toISOString(),
-        })
+        const full = { ...entry, id: generateId(), timestamp: new Date().toISOString() }
+        try {
+          await storage.appendAudit!(full)
+        } catch (err) {
+          // The change being recorded has already been saved, so failing the request here would
+          // tell the caller it did not happen. Log the entry so it is not lost silently.
+          console.error('[flaghoist] could not save an audit entry:', err, JSON.stringify(full))
+        }
       },
       async list(options) {
         return storage.listAudit!(options)

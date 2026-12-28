@@ -1,6 +1,9 @@
 import {
   assertRecordAddress,
+  auditCategory,
   parseFlag,
+  type AuditEntry,
+  type AuditListOptions,
   type FeatureFlag,
   type RecordEntry,
   type StorageAdapter,
@@ -18,6 +21,13 @@ export interface RedisClientLike {
   hset(key: string, field: string, value: string): Promise<unknown>
   hdel(key: string, field: string): Promise<unknown>
   hgetall(key: string): Promise<Record<string, unknown> | null | undefined>
+  /**
+   * List commands, used only for audit history. `ioredis` and `@upstash/redis` both have them.
+   * Optional so a hand-written client with only the hash commands keeps working; without them the
+   * server keeps audit history in memory.
+   */
+  lpush?(key: string, value: string): Promise<unknown>
+  lrange?(key: string, start: number, stop: number): Promise<unknown[]>
 }
 
 export interface RedisAdapterOptions {
@@ -32,6 +42,28 @@ export interface RedisAdapterOptions {
    * Default: `"flaghoist:records:"`.
    */
   recordHashPrefix?: string
+
+  /** Redis list key for audit history, newest first. Default: `"flaghoist:audit"`. */
+  auditKey?: string
+}
+
+const matches = (e: AuditEntry, o: AuditListOptions): boolean =>
+  (!o.category || auditCategory(e.action) === o.category) &&
+  (!o.flagKey || e.flagKey === o.flagKey) &&
+  (!o.action || e.action === o.action) &&
+  (o.environment === undefined || e.environment === o.environment)
+
+function toAuditEntry(raw: unknown): AuditEntry | null {
+  let parsed: unknown = raw
+  if (typeof raw === 'string') {
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      return null
+    }
+  }
+  if (parsed === null || typeof parsed !== 'object') return null
+  return typeof (parsed as AuditEntry).action === 'string' ? (parsed as AuditEntry) : null
 }
 
 /**
@@ -97,7 +129,26 @@ export function redisAdapter(
   const whKey = options.webhookHashKey ?? 'flaghoist:webhooks'
   const recPrefix = options.recordHashPrefix ?? 'flaghoist:records:'
 
+  const auditKey = options.auditKey ?? 'flaghoist:audit'
+  const audit: Pick<StorageAdapter, 'appendAudit' | 'listAudit'> =
+    client.lpush && client.lrange
+      ? {
+          async appendAudit(entry) {
+            await client.lpush!(auditKey, JSON.stringify(entry))
+          },
+          async listAudit(o = {}) {
+            const all = (await client.lrange!(auditKey, 0, -1)).flatMap((raw) => {
+              const e = toAuditEntry(raw)
+              return e && matches(e, o) ? [e] : []
+            })
+            const offset = o.offset ?? 0
+            return { entries: all.slice(offset, offset + (o.limit ?? 50)), total: all.length }
+          },
+        }
+      : {}
+
   return {
+    ...audit,
     async get(key) {
       return toFlag(await client.hget(hashKey, key))
     },

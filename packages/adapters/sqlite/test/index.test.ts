@@ -1,4 +1,5 @@
 import {
+  testAuditStorage,
   testRecordStorage,
   testStorageAdapter,
   testWebhookStorage,
@@ -15,6 +16,7 @@ function freshAdapter() {
 }
 
 testStorageAdapter('sqlite', () => freshAdapter())
+testAuditStorage('sqlite', () => freshAdapter())
 testWebhookStorage('sqlite', () => freshAdapter())
 testRecordStorage('sqlite', () => freshAdapter())
 

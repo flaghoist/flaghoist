@@ -1,4 +1,5 @@
 import {
+  testAuditStorage,
   testRecordStorage,
   testStorageAdapter,
   testWebhookStorage,
@@ -29,7 +30,10 @@ class FakeKV implements KVNamespaceLike {
   }
   async list(options?: { prefix?: string; cursor?: string; limit?: number }) {
     const prefix = options?.prefix ?? ''
-    const all = [...this.store.entries()].filter(([k]) => k.startsWith(prefix))
+    // Real KV returns keys in ascending order, which audit history relies on.
+    const all = [...this.store.entries()]
+      .filter(([k]) => k.startsWith(prefix))
+      .sort(([a], [b]) => (a < b ? -1 : 1))
     const start = options?.cursor ? Number(options.cursor) : 0
     const end = start + this.pageSize
     const keys = all
@@ -50,6 +54,8 @@ class FakeKV implements KVNamespaceLike {
 }
 
 testStorageAdapter('cloudflare-kv', () => cloudflareKV(new FakeKV()))
+testAuditStorage('cloudflare-kv', () => cloudflareKV(new FakeKV()))
+testAuditStorage('cloudflare-kv (paged listing)', () => cloudflareKV(new FakeKV(2)))
 testWebhookStorage('cloudflare-kv', () => cloudflareKV(new FakeKV()))
 testRecordStorage('cloudflare-kv', () => cloudflareKV(new FakeKV()))
 testRecordStorage('cloudflare-kv (paged listing)', () => cloudflareKV(new FakeKV(2)))
@@ -159,5 +165,46 @@ describe('cloudflareKV — specifics', () => {
     const adapter = cloudflareKV(kv)
     expect(await adapter.getRecord!('users', 'u1')).toBeNull()
     expect(await adapter.listRecords!('users')).toEqual([])
+  })
+})
+
+describe('cloudflareKV audit history', () => {
+  const entry = (n: number, extra = {}) => ({
+    id: `e${n}`,
+    timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString(),
+    action: 'update' as const,
+    flagKey: 'checkout',
+    actor: 'ada@example.com',
+    ...extra,
+  })
+
+  it('reads only the entries on the requested page', async () => {
+    const kv = new FakeKV()
+    const adapter = cloudflareKV(kv)
+    for (let n = 0; n < 5; n++) await adapter.appendAudit!(entry(n))
+
+    kv.reads.length = 0
+    const page = await adapter.listAudit!({ flagKey: 'checkout', limit: 2 })
+    expect(page.total).toBe(5)
+    expect(kv.reads).toHaveLength(2)
+  })
+
+  it('still filters an entry whose fields are too large for key metadata', async () => {
+    const adapter = cloudflareKV(new FakeKV())
+    const flagKey = 'k'.repeat(2000)
+    await adapter.appendAudit!(entry(1, { flagKey }))
+    expect((await adapter.listAudit!({ flagKey })).total).toBe(1)
+    expect((await adapter.listAudit!({ flagKey: 'other' })).total).toBe(0)
+  })
+
+  it('does not spend a read on audit keys when listing unprefixed flags', async () => {
+    const kv = new FakeKV()
+    const adapter = cloudflareKV(kv)
+    await adapter.put('checkout', createFlag({ key: 'checkout' }))
+    await adapter.appendAudit!(entry(1))
+
+    kv.reads.length = 0
+    await adapter.list()
+    expect(kv.reads).toEqual(['checkout'])
   })
 })

@@ -336,8 +336,10 @@ onMounted(() => {
           >
         </div>
         <p v-if="!hasSession" class="hint spaced-hint">
-          Signed in with the access token <strong>{{ me.token?.name }}</strong
-          ><template v-if="me.role !== user.role"> as {{ me.role }}</template
+          Signed in with the access token <strong>{{ me.token?.name }}</strong><template
+            v-if="me.role !== user.role"
+          >
+            as {{ me.role }}</template
           >. Sign in with your email and password to change your password or see your sessions.
         </p>
       </template>
@@ -346,8 +348,8 @@ onMounted(() => {
           >You are signed in with the admin token, not with an account.</template
         >
         <template v-else
-          >You are signed in with a token as <strong>{{ me.identity }}</strong
-          >, not with an account.</template
+          >You are signed in with a token as <strong>{{ me.identity }}</strong>, not with an
+          account.</template
         >
         <template v-if="me.accounts && !setupRequired">
           Sign out and sign in with your email to manage your account.</template

@@ -275,9 +275,10 @@ Three more groups of methods are optional on `StorageAdapter`:
   named collections, addressed by id
 
 Skip audit or webhooks and that data falls back to an in-memory store instead: lost on restart,
-fine for local development, not for production. All five shipped adapters implement all three
-groups; see their source for the shape. Collection names must pass `isValidCollectionName` and ids
-`isValidRecordId`, both exported from `@flaghoist/core`.
+fine for local development, not for production. All five shipped adapters implement webhooks and
+records; see their source for the shape. Only the memory adapter implements audit history, so with
+Cloudflare KV, Redis, Postgres or SQLite it is lost on restart. Collection names must pass
+`isValidCollectionName` and ids `isValidRecordId`, both exported from `@flaghoist/core`.
 
 Where each shipped adapter keeps records:
 

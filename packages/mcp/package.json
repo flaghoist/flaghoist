@@ -29,6 +29,11 @@
     "@flaghoist/core": "workspace:*",
     "@flaghoist/server": "workspace:*"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/flaghoist/flaghoist.git",
+    "directory": "packages/mcp"
+  },
   "publishConfig": {
     "access": "public",
     "provenance": true
